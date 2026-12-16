@@ -1,4 +1,4 @@
--- Imboni Academy: visit statistics for the Admin > Statistics tab.
+-- Imboni Academy: visit statistics for the website Admin > Statistics tab and the SAT Hub Control Center.
 
 create table if not exists public.site_visits (
   id          uuid primary key,
@@ -56,7 +56,7 @@ declare
   since timestamptz := now() - make_interval(days => greatest(1, least(coalesce(p_days, 30), 3650)));
   result jsonb;
 begin
-  if not public.is_site_admin() then
+  if not (public.is_site_admin() or public.has_role(auth.uid(), 'admin')) then
     raise exception 'admins only' using errcode = '42501';
   end if;
 

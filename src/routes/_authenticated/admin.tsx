@@ -232,6 +232,147 @@ function Overview() {
           </div>
         </>
       )}
+
+      <VisitorPlaces days={days} />
+    </div>
+  );
+}
+
+/* Where visitors are and how long they stay (table: site_visits, function: site_stats). */
+
+type PlaceRow = { visitors: number; views: number; avg_seconds: number };
+type SiteStats = {
+  totals: { views: number; visitors: number; countries: number; avg_seconds: number; total_seconds: number };
+  countries: (PlaceRow & { country: string })[];
+  cities: (PlaceRow & { city: string; country: string })[];
+  pages: (PlaceRow & { site: string; path: string })[];
+};
+const SITES = [
+  { id: "sat", label: "SAT Hub" },
+  { id: "web", label: "Main website" },
+  { id: "all", label: "Both" },
+] as const;
+
+const regionName = (() => {
+  try {
+    const dn = new Intl.DisplayNames(["en"], { type: "region" });
+    return (c: string) => {
+      try {
+        return dn.of(c) ?? c;
+      } catch {
+        return c;
+      }
+    };
+  } catch {
+    return (c: string) => c;
+  }
+})();
+const place = (c: string) => (c && c !== "??" ? regionName(c) : "Unknown");
+function duration(sec: number) {
+  const s = Math.round(sec || 0);
+  if (!s) return "–";
+  if (s < 60) return `${s}s`;
+  if (s < 3600) return `${Math.floor(s / 60)}m ${s % 60}s`;
+  return `${Math.floor(s / 3600)}h ${Math.floor((s % 3600) / 60)}m`;
+}
+
+function VisitorPlaces({ days }: { days: number }) {
+  const [site, setSite] = useState<(typeof SITES)[number]["id"]>("sat");
+  const { data, isLoading, error } = useQuery({
+    queryKey: ["site-stats", days, site],
+    queryFn: async () => {
+      const { data, error } = await (supabase.rpc as unknown as (fn: string, args: object) => Promise<{ data: SiteStats | null; error: Error | null }>)(
+        "site_stats",
+        { p_days: days, p_site: site === "all" ? null : site },
+      );
+      if (error) throw error;
+      return data as SiteStats;
+    },
+  });
+  const t = data?.totals;
+
+  return (
+    <section className="space-y-4 pt-4" aria-labelledby="places-h">
+      <div className="flex flex-wrap items-end justify-between gap-3">
+        <div>
+          <h2 id="places-h" className="font-display text-xl font-bold">Where visitors are and how long they stay</h2>
+          <p className="text-sm text-muted-foreground">Recorded since 16 December 2026. Time counts only while the page is open on screen.</p>
+        </div>
+        <div className="flex rounded-lg border border-border bg-card p-0.5" role="group" aria-label="Which site">
+          {SITES.map((x) => (
+            <button
+              key={x.id}
+              type="button"
+              onClick={() => setSite(x.id)}
+              aria-pressed={site === x.id}
+              className={`rounded-md px-3 py-1.5 text-sm font-semibold ${site === x.id ? "bg-primary text-primary-foreground" : "text-muted-foreground hover:text-foreground"}`}
+            >
+              {x.label}
+            </button>
+          ))}
+        </div>
+      </div>
+
+      {isLoading && <p className="text-sm text-muted-foreground">Loading…</p>}
+      {error && <p className="rounded-xl border border-dashed border-border-strong bg-card p-6 text-sm text-muted-foreground">Could not load locations and time.</p>}
+
+      {data && t && (
+        <>
+          <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+            {[
+              { label: "Countries", value: t.countries.toLocaleString(), sub: `${t.visitors.toLocaleString()} visitors` },
+              { label: "Average time on a page", value: duration(t.avg_seconds), sub: `${t.views.toLocaleString()} page views` },
+              { label: "Total time spent", value: duration(t.total_seconds), sub: "All visitors together" },
+              { label: "Top city", value: data.cities[0]?.city ?? "–", sub: data.cities[0] ? place(data.cities[0].country) : "No data yet" },
+            ].map((c) => (
+              <div key={c.label} className="rounded-xl border border-border bg-card p-5">
+                <p className="text-sm text-muted-foreground">{c.label}</p>
+                <p className="mt-1 truncate font-display text-3xl font-bold">{c.value}</p>
+                <p className="mt-1 text-xs text-muted-foreground">{c.sub}</p>
+              </div>
+            ))}
+          </div>
+          <div className="grid gap-4 lg:grid-cols-3">
+            <PlaceTable title="Countries" head="Country" rows={data.countries.map((r) => ({ key: r.country, name: place(r.country), ...r }))} />
+            <PlaceTable title="Cities" head="City" rows={data.cities.map((r) => ({ key: r.city + r.country, name: `${r.city}, ${place(r.country)}`, ...r }))} />
+            <PlaceTable
+              title="Time on each page"
+              head="Page"
+              rows={data.pages.map((r) => ({ key: r.site + r.path, name: (site === "all" ? (r.site === "sat" ? "SAT " : "Web ") : "") + r.path, ...r }))}
+            />
+          </div>
+        </>
+      )}
+    </section>
+  );
+}
+
+function PlaceTable({ title, head, rows }: { title: string; head: string; rows: (PlaceRow & { key: string; name: string })[] }) {
+  return (
+    <div className="rounded-xl border border-border bg-card p-5">
+      <h3 className="font-display text-base font-bold">{title}</h3>
+      {rows.length === 0 ? (
+        <p className="mt-3 text-sm text-muted-foreground">Nothing yet.</p>
+      ) : (
+        <table className="mt-3 w-full text-sm">
+          <thead className="text-left text-xs text-muted-foreground">
+            <tr>
+              <th className="pb-1 font-medium">{head}</th>
+              <th className="pb-1 text-right font-medium">Visitors</th>
+              <th className="pb-1 text-right font-medium">Avg time</th>
+            </tr>
+          </thead>
+          <tbody>
+            {rows.map((r) => (
+              <tr key={r.key} className="border-t border-border">
+                <td className="max-w-0 truncate py-1.5 pr-2">{r.name}</td>
+                <td className="py-1.5 text-right font-semibold">{r.visitors.toLocaleString()}</td>
+                <td className="py-1.5 pl-2 text-right whitespace-nowrap">{duration(r.avg_seconds)}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      )}
     </div>
   );
 }
